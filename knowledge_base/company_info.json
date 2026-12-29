@@ -1,0 +1,18 @@
+{
+  "company_name": "Riley Local Assistant",
+  "tagline": "Real-world discovery with clearly simulated bookings",
+  "phone": null,
+  "email": null,
+  "address": {
+    "line1": null,
+    "city": null,
+    "state": null,
+    "zip": null,
+    "country": null
+  },
+  "timezone": "Asia/Kolkata",
+  "business_hours": {},
+  "locations": [],
+  "languages_supported": ["en"],
+  "emergency_contact": null
+}

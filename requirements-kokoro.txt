@@ -1,0 +1,3 @@
+# Optional natural-voice backend; install this only when TTS_ENGINE=kokoro.
+-r requirements.txt
+kokoro>=0.9

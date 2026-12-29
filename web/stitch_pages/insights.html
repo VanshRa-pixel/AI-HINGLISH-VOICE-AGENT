@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Insights · Riley</title>
+<link rel="icon" href="/stitch_pages/riley-mark.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/riley.css">
+</head>
+<body>
+<div id="riley-header"></div>
+<main class="r-main">
+  <div class="page-head">
+    <div><div class="eyebrow">Riley workspace</div><h1 class="page-title">Insights</h1>
+    <p class="sub">Live operational metrics &amp; quantitative research telemetry.</p></div>
+    <button class="btn btn-soft" id="refresh">↻ Refresh</button>
+  </div>
+  <div class="grid grid-4" id="stats"></div>
+  <div class="grid grid-2" style="margin-top:20px" id="charts"></div>
+
+  <section class="lab-section" aria-label="Research Telemetry Lab">
+    <div class="lab-head">
+      <div>
+        <div class="eyebrow">Experimental Evaluation</div>
+        <h2>Research Telemetry Lab</h2>
+        <p class="muted" style="margin:0">Live measured latencies, CF-APC prosody adaptation, Hinglish fast-track savings &amp; neuro-symbolic safety telemetry.</p>
+      </div>
+      <div class="lab-actions">
+        <a class="btn btn-soft btn-sm" href="/api/telemetry/export?format=csv" download="riley-research-telemetry.csv">⬇ Export CSV</a>
+        <a class="btn btn-primary btn-sm" href="/api/telemetry/export?format=json" download="riley-research-telemetry.json">⬇ Export JSON</a>
+      </div>
+    </div>
+    <div class="grid grid-4" id="labStats"></div>
+    <div class="grid grid-2" style="margin-top:20px" id="labCharts"></div>
+  </section>
+</main>
+<script src="/assets/riley.js"></script>
+<script>
+(() => {
+  const R = Riley;
+  const stat = (label, n, color, sub) => `<div class="card stat" style="--c:${color}"><div class="label">${label}</div><div class="num">${R.esc(n)}</div>${sub ? `<div class="muted" style="font-size:12.5px;margin-top:6px">${R.esc(sub)}</div>` : ""}</div>`;
+  const bars = (items, empty) => {
+    if (!items || !items.length) return `<div class="empty" style="padding:30px">${empty}</div>`;
+    const max = Math.max(...items.map(i => i.total), 1);
+    return '<div class="bars">' + items.map(i => `<div class="bar-row"><span>${R.esc(String(i.label || "unknown").replace(/_/g, " "))}</span><div class="bar-track"><div class="bar-fill" style="width:${(i.total / max) * 100}%"></div></div><b>${i.total}</b></div>`).join("") + "</div>";
+  };
+  const cols = (items, empty) => {
+    if (!items || !items.length) return `<div class="empty" style="padding:30px">${empty}</div>`;
+    const max = Math.max(...items.map(i => i.total), 1);
+    return '<div class="col-chart">' + items.map(i => `<div class="col"><b>${i.total}</b><i style="height:${Math.max(4, (i.total / max) * 130)}px"></i><span>${R.esc(String(i.day).slice(5))}</span></div>`).join("") + "</div>";
+  };
+  const mrow = (k, v) => `<div class="metric-row"><span>${R.esc(k)}</span><b>${R.esc(v)}</b></div>`;
+
+  function renderTelemetry(t) {
+    const tl = t.turn_latency_ms || {};
+    const rl = t.retrieval_latency_ms || {};
+    const ttfa = t.ttfa_ms || {};
+    const bi = t.barge_in_cut_ms || {};
+    const fr = t.friction || {};
+    const ft = t.fast_track || {};
+    const cl = t.cognitive_load || {};
+    const sf = t.safety || {};
+    const aq = t.audit_queue || {};
+    const mirrorsObj = t.geo_mirrors && typeof t.geo_mirrors === "object" ? t.geo_mirrors : {};
+    const mirrorEntries = Array.isArray(mirrorsObj) ? mirrorsObj.map(m => [m.url || "Overpass", m]) : Object.entries(mirrorsObj);
+
+    document.getElementById("labStats").innerHTML =
+      stat("Mean Turn Latency", tl.mean ? `${Math.round(tl.mean)} ms` : "0 ms", "#7048f5", `p50: ${Math.round(tl.p50 || 0)} ms · p95: ${Math.round(tl.p95 || 0)} ms`) +
+      stat("Mean Friction (CFI)", (fr.mean_cfi ?? 0).toFixed(2), "#ff5ca8", `Max: ${(fr.max_cfi ?? 0).toFixed(2)} · High-friction turns: ${fr.high_friction_turns ?? 0}`) +
+      stat("Fast-Track Saved", ft.turns_saved_total ?? 0, "#1fc99b", `Multi-slot utterances: ${ft.multislot_utterances ?? 0} · Total turns: ${t.total_turns ?? 0}`) +
+      stat("Audio Load Cut", `${cl.mean_word_reduction_pct ?? 0}%`, "#ffb347", `Condensed spoken listings: ${cl.condensed_listings ?? 0}`);
+
+    const mirrorRows = mirrorEntries.length
+      ? mirrorEntries.map(([url, m]) => {
+          const host = String(url || "").replace(/^https?:\/\//, "").split("/")[0];
+          const status = m.circuit_open
+            ? `Circuit Open (${m.cooldown_seconds ?? 0}s cooldown)`
+            : (m.ewma_ms ? `Healthy · ${Math.round(m.ewma_ms)} ms EWMA` : "Healthy (ready)");
+          return mrow(host || "Overpass mirror", status);
+        }).join("")
+      : '<div class="muted" style="padding-top:10px;font-size:13.5px">No live OSM mirror probes yet.</div>';
+
+    document.getElementById("labCharts").innerHTML =
+      `<div class="card"><h3 style="margin:0 0 8px">Latency, Safety &amp; Queue Health</h3>
+        ${mrow("Geo / CSV Retrieval (mean / p95)", `${Math.round(rl.mean || 0)} ms / ${Math.round(rl.p95 || 0)} ms`)}
+        ${mrow("Client Time-to-First-Audio (TTFA)", ttfa.count ? `${Math.round(ttfa.mean)} ms (n=${ttfa.count})` : "No voice playback yet")}
+        ${mrow("Acoustic Barge-In Cut Latency", bi.count ? `${bi.mean} ms (n=${bi.count})` : "No barge-in events yet")}
+        ${mrow("Hallucinated Claims Blocked", String(sf.hallucinations_intercepted ?? 0))}
+        ${mrow("Verified Bookings Persisted", String(sf.verified_bookings_saved ?? 0))}
+        ${mrow("Medicine / Pharmacy Refusals", String(sf.medicine_requests_refused ?? 0))}
+        ${mrow("Async Audit Queue (done / pending / err)", `${aq.completed ?? 0} / ${aq.pending ?? 0} / ${aq.failed ?? 0}`)}
+      </div>
+      <div class="card"><h3 style="margin:0">Geo &amp; Provider Retrieval Strategies</h3><div class="muted">Speculative hedged racing, cache hits &amp; in-memory CSV</div>${bars(t.retrieval_strategies, "Run a provider search to capture retrieval strategy telemetry")}</div>
+      <div class="card"><h3 style="margin:0">CF-APC Adaptive Prosody Modes</h3><div class="muted">Dynamic speech rate &amp; cognitive-load selection</div>${bars(t.prosody_modes, "Start a conversation to capture prosody adaptation")}</div>
+      <div class="card"><h3 style="margin:0">Detected Languages &amp; Mirror Circuit Health</h3><div class="muted">English / Hinglish / Romanized Hindi breakdown</div>${bars(t.languages, "No turns recorded yet")}<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--line)"><small style="font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.5px">Overpass Mirror Circuit Breakers</small>${mirrorRows}</div></div>`;
+  }
+
+  async function load() {
+    try {
+      const [d, a, t] = await Promise.all([R.api("/dashboard"), R.api("/analytics"), R.api("/telemetry")]);
+      document.getElementById("stats").innerHTML =
+        stat("Conversations", d.calls ?? 0, "#7048f5") + stat("Bookings", d.calendar_bookings ?? d.bookings ?? 0, "#ff5ca8") +
+        stat("Customers", d.customers ?? 0, "#1fc99b") + stat("Appointments", d.appointments ?? 0, "#ffb347");
+      document.getElementById("charts").innerHTML =
+        `<div class="card"><h3 style="margin:0">Conversations per day</h3><div class="muted">Last 14 days with activity</div>${cols(a.daily_calls, "No conversations recorded yet")}</div>
+         <div class="card"><h3 style="margin:0">Bookings per day</h3><div class="muted">Last 14 days with activity</div>${cols(a.daily_bookings, "No bookings recorded yet")}</div>
+         <div class="card"><h3 style="margin:0">Booking types</h3>${bars(a.booking_types, "No bookings recorded yet")}</div>
+         <div class="card"><h3 style="margin:0">Booking status</h3>${bars(a.booking_statuses, "No bookings recorded yet")}</div>`;
+      renderTelemetry(t || {});
+    } catch (e) {
+      document.getElementById("stats").innerHTML = `<div class="card empty err" style="grid-column:1/-1"><strong>Could not load insights</strong>${R.esc(e.message)}</div>`;
+      document.getElementById("charts").innerHTML = "";
+      document.getElementById("labStats").innerHTML = "";
+      document.getElementById("labCharts").innerHTML = "";
+    }
+  }
+  document.getElementById("refresh").onclick = load;
+  R.onBookingsChanged(load);
+  load();
+})();
+</script>
+</body></html>

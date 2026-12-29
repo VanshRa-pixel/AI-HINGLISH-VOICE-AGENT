@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>People · Riley</title>
+<link rel="icon" href="/stitch_pages/riley-mark.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/riley.css">
+</head>
+<body>
+<div id="riley-header"></div>
+<main class="r-main">
+  <div class="page-head">
+    <div><div class="eyebrow">Riley workspace</div><h1 class="page-title">People</h1>
+    <p class="sub">Customers, their conversations and AI summaries.</p></div>
+    <button class="btn btn-soft" id="refresh">↻ Refresh</button>
+  </div>
+  <div class="toolbar">
+    <div class="tabs" id="tabs"><button class="active" data-t="customers">Customers</button><button data-t="calls">Calls</button><button data-t="summaries">AI Summaries</button></div>
+    <input class="input" id="search" type="search" placeholder="Search…">
+  </div>
+  <div id="list"><div class="loading">Loading…</div></div>
+</main>
+<script src="/assets/riley.js"></script>
+<script>
+(() => {
+  const R = Riley; let tab = "customers", customers = [], calls = [];
+  const initial = n => (String(n || "?").trim()[0] || "?").toUpperCase();
+  const callName = c => c.customer_name || "Unknown caller";
+
+  const prettySummary = s => R.prettySummary(s);
+
+  function render() {
+    const q = document.getElementById("search").value.trim().toLowerCase(), box = document.getElementById("list");
+    let html = "";
+    if (tab === "customers") {
+      const l = customers.filter(c => !q || ((c.full_name || "") + (c.phone_number || "")).toLowerCase().includes(q));
+      if (!customers.length) return box.innerHTML = '<div class="card empty"><strong>No customers yet</strong>They appear after someone shares their details with Riley.</div>';
+      if (!l.length) return box.innerHTML = '<div class="card empty"><strong>Nothing matches</strong></div>';
+      html = l.map(c => `<article class="card item-card click" data-customer="${R.esc(c.id)}">
+        <div class="item-top"><div style="display:flex;gap:14px;align-items:center"><div class="avatar-i">${R.esc(initial(c.full_name))}</div>
+        <div><h3 class="item-title">${R.esc(c.full_name || "Unnamed customer")}</h3><div class="muted">${R.esc(c.phone_number || "No phone saved")}</div></div></div></div>
+        <div class="kv"><span>Joined</span><b>${R.esc(R.fmtDate(c.created_at))}</b></div></article>`).join("");
+    } else {
+      const l = calls.filter(c => !q || (callName(c) + (c.customer_phone || "") + (c.summary || "")).toLowerCase().includes(q));
+      const shown = tab === "summaries" ? l.filter(c => c.summary) : l;
+      if (!calls.length) return box.innerHTML = '<div class="card empty"><strong>No calls yet</strong>Conversations are saved here after you talk to Riley.</div>';
+      if (!shown.length) return box.innerHTML = `<div class="card empty"><strong>${tab === "summaries" ? "No summaries generated yet" : "Nothing matches"}</strong>${tab === "summaries" ? "Open a call in the Calls tab and press “Generate summary”." : ""}</div>`;
+      html = shown.map(c => `<article class="card item-card click" data-call="${R.esc(c.id)}">
+        <div class="item-top"><div><h3 class="item-title">${R.esc(callName(c))}</h3><div class="muted">${R.esc(R.fmtDate(c.started_at))}</div></div>
+        <span class="chip ${c.summary ? "good" : ""}">${c.summary ? "Summarised" : "Transcript"}</span></div>
+        ${tab === "summaries" ? `<div class="muted" style="white-space:pre-wrap;max-height:120px;overflow:hidden">${R.esc(prettySummary(c.summary))}</div>` : `<div class="kv"><span>Phone</span><b>${R.esc(c.customer_phone || "—")}</b></div>`}
+        </article>`).join("");
+    }
+    box.innerHTML = '<div class="grid grid-3">' + html + "</div>";
+  }
+
+  async function load() {
+    document.getElementById("list").innerHTML = '<div class="loading">Loading…</div>';
+    try { [customers, calls] = await Promise.all([R.api("/customers"), R.api("/calls")]); customers = customers || []; calls = calls || []; render(); }
+    catch (e) { document.getElementById("list").innerHTML = `<div class="card empty err"><strong>Could not load records</strong>${R.esc(e.message)}</div>`; }
+  }
+
+  async function openCall(id) {
+    const c = calls.find(x => String(x.id) === String(id)); if (!c) return;
+    const body = R.openDrawer(callName(c), '<div class="loading">Loading conversation…</div>');
+    try {
+      const h = await R.api("/calls/" + encodeURIComponent(id) + "/history");
+      const bubbles = (h || []).filter(m => m.content).map(m => {
+        const role = m.role === "assistant" ? "assistant" : m.role === "user" ? "user" : "tool";
+        return `<div class="bubble-row ${role}"><div class="bubble">${R.esc(m.content)}</div></div>`;
+      }).join("") || '<div class="empty">No messages were saved for this call.</div>';
+      body.innerHTML = `<div id="sum">${c.summary ? `<div class="summary-box">${R.esc(prettySummary(c.summary))}</div>` : ""}</div>
+        ${c.summary ? "" : '<button class="btn btn-primary btn-sm" id="gen" style="margin-bottom:18px">✧ Generate AI summary</button>'}${bubbles}`;
+      const gen = document.getElementById("gen");
+      if (gen) gen.onclick = async () => {
+        gen.disabled = true; gen.textContent = "Generating… (can take ~30s)";
+        try {
+          const r = await R.api("/calls/" + encodeURIComponent(id) + "/summary", { method: "POST" });
+          c.summary = r.summary; document.getElementById("sum").innerHTML = `<div class="summary-box">${R.esc(prettySummary(r.summary))}</div>`;
+          gen.remove(); R.toast("Summary ready", "good"); render();
+        } catch (e) { R.toast(e.message, "bad"); gen.disabled = false; gen.textContent = "✧ Generate AI summary"; }
+      };
+    } catch (e) { body.innerHTML = `<div class="empty err"><strong>Could not load conversation</strong>${R.esc(e.message)}</div>`; }
+  }
+
+  async function openCustomer(id) {
+    const c = customers.find(x => String(x.id) === String(id)); if (!c) return;
+    const body = R.openDrawer(c.full_name || "Customer", '<div class="loading">Loading…</div>');
+    try {
+      const d = await R.api("/customers/" + encodeURIComponent(id));
+      const bk = (d.bookings || []).map(b => { const det = (b.details && typeof b.details === "object") ? b.details : {};
+        return `<a class="card item-card click" href="/bookings?id=${encodeURIComponent(b.id)}" style="padding:16px;margin-bottom:12px;text-decoration:none;display:block"><b>${R.esc(det.resource_name || b.resource_name || b.booking_type || "Booking")}</b><div class="muted">${R.esc(R.fmtDate(b.start_at || b.start_time))}</div><span class="chip ${b.status === "cancelled" ? "bad" : "good"}" style="margin-top:8px">${R.esc(b.status === "cancelled" ? "Cancelled" : "Demo Confirmed")}</span></a>`; }).join("") || '<p class="muted">No bookings yet.</p>';
+      const cl = (d.calls || []).map(k => `<div class="card item-card click" style="padding:16px;margin-bottom:12px" data-open-call="${R.esc(k.id)}"><b>Conversation</b><div class="muted">${R.esc(R.fmtDate(k.started_at))}</div></div>`).join("") || '<p class="muted">No conversations yet.</p>';
+      body.innerHTML = `<div class="kv" style="margin-bottom:6px"><span>Phone</span><b>${R.esc(d.customer.phone_number || "—")}</b></div>
+        <div class="kv" style="margin-bottom:22px"><span>Joined</span><b>${R.esc(R.fmtDate(d.customer.created_at))}</b></div>
+        <h4 style="margin:0 0 12px">Bookings</h4>${bk}<h4 style="margin:22px 0 12px">Conversations</h4>${cl}`;
+      body.onclick = e => { const k = e.target.closest("[data-open-call]"); if (k) openCall(k.dataset.openCall); };
+    } catch (e) { body.innerHTML = `<div class="empty err"><strong>Could not load customer</strong>${R.esc(e.message)}</div>`; }
+  }
+
+  document.getElementById("refresh").onclick = load;
+  document.getElementById("search").oninput = render;
+  document.getElementById("tabs").onclick = e => {
+    const b = e.target.closest("button"); if (!b) return; tab = b.dataset.t;
+    document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("active", x === b)); render();
+  };
+  document.getElementById("list").onclick = e => {
+    const c = e.target.closest("[data-call]"); if (c) return openCall(c.dataset.call);
+    const u = e.target.closest("[data-customer]"); if (u) openCustomer(u.dataset.customer);
+  };
+  load();
+})();
+</script>
+</body></html>

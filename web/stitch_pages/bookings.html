@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bookings &amp; Calendar · Riley</title>
+<link rel="icon" href="/stitch_pages/riley-mark.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/riley.css">
+</head>
+<body>
+<div id="riley-header"></div>
+<main class="r-main">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow">Riley workspace</div>
+      <h1 class="page-title">Bookings &amp; Calendar</h1>
+      <p class="sub">Persisted appointments and reservations synchronized live from your database.</p>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <a class="btn btn-primary" href="/">+ New booking with Riley</a>
+      <a class="btn btn-soft" href="/api/calendar.ics" download="riley-calendar.ics" title="Import into Apple, Google or Outlook Calendar">⬇ Calendar (.ics)</a>
+      <a class="btn btn-soft" id="subscribe" href="#" title="Subscribe so new bookings appear automatically">🔔 Subscribe</a>
+      <button class="btn btn-soft" id="refresh">↻ Refresh</button>
+    </div>
+  </div>
+
+  <div class="kpi-strip" id="kpis"></div>
+
+  <div class="toolbar">
+    <div class="tabs" id="views"><button class="active" data-v="calendar">Calendar</button><button data-v="list">List</button></div>
+    <div class="tabs" id="filters"><button class="active" data-f="all">All</button><button data-f="upcoming">Active</button><button data-f="cancelled">Cancelled</button></div>
+    <div class="tabs" id="domains">
+      <button class="active" data-d="all">All types</button>
+      <button data-d="healthcare">Healthcare</button>
+      <button data-d="hotel">Hotel</button>
+      <button data-d="legal">Legal</button>
+    </div>
+    <input class="input" id="search" type="search" placeholder="Search provider, customer, phone, location…">
+  </div>
+
+  <div id="calbox"></div>
+  <div id="list"><div class="loading">Loading bookings…</div></div>
+  <p class="foot-note">Riley saves these entries in her simulated calendar database — external providers are not contacted and nothing is charged.</p>
+</main>
+<script src="/assets/riley.js"></script>
+<script>
+(() => {
+  const R = Riley;
+  let rows = [], filter = "all", domainFilter = "all", view = "calendar", selDay = null;
+  const today = new Date();
+  let cur = new Date(today.getFullYear(), today.getMonth(), 1);
+  const urlBookingId = new URLSearchParams(location.search).get("id");
+  let autoOpenedId = false;
+
+  const det = x => (x.details && typeof x.details === "object") ? x.details : {};
+  const title = x => det(x).resource_name || x.resource_name || x.provider_name || x.title || "Booking";
+  const when = x => x.start_at || x.start_time || x.created_at;
+  const endWhen = x => x.end_at || x.end_time || "";
+  const isCancelled = x => String(x.status || "").toLowerCase() === "cancelled";
+  const domainOf = x => {
+    const raw = String(x.domain || det(x).canonical_domain || x.booking_type || "service").toLowerCase();
+    if (["doctor", "dentist", "healthcare"].includes(raw)) return "healthcare";
+    if (["lawyer", "legal"].includes(raw)) return "legal";
+    if (["room", "hotel"].includes(raw)) return "hotel";
+    return "service";
+  };
+  const kindLabel = x => {
+    const d = det(x), dom = domainOf(x), pt = String(d.provider_type || x.display_type || dom).replace(/_/g, " ");
+    return pt.toLowerCase() === dom ? dom : `${dom} · ${pt}`;
+  };
+  const dayKey = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  const keyOf = x => { const d = new Date(when(x)); return isNaN(d) ? "" : dayKey(d); };
+
+  function dayKeysFor(x) {
+    const s = new Date(when(x));
+    if (isNaN(s)) return [];
+    const startMidnight = new Date(s.getFullYear(), s.getMonth(), s.getDate());
+    if (domainOf(x) === "hotel" && endWhen(x)) {
+      const e = new Date(endWhen(x));
+      if (!isNaN(e) && e > s) {
+        const endMidnight = new Date(e.getFullYear(), e.getMonth(), e.getDate());
+        const keys = [];
+        for (let dt = new Date(startMidnight); dt < endMidnight && keys.length < 31; dt.setDate(dt.getDate() + 1)) {
+          keys.push(dayKey(dt));
+        }
+        return keys.length ? keys : [dayKey(startMidnight)];
+      }
+    }
+    return [dayKey(startMidnight)];
+  }
+
+  function formatRange(x) {
+    if (domainOf(x) === "hotel" && endWhen(x)) {
+      return R.fmtDateOnly(when(x)) + " → " + R.fmtDateOnly(endWhen(x));
+    }
+    const s = R.fmtDate(when(x));
+    if (!endWhen(x)) return s;
+    const e = new Date(endWhen(x));
+    if (isNaN(e)) return s;
+    return s + " – " + e.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+
+  const filtered = () => {
+    const q = document.getElementById("search").value.trim().toLowerCase();
+    return rows.filter(x => {
+      if (filter === "upcoming" && isCancelled(x)) return false;
+      if (filter === "cancelled" && !isCancelled(x)) return false;
+      if (domainFilter !== "all" && domainOf(x) !== domainFilter) return false;
+      const d = det(x);
+      return !q || (title(x) + " " + (x.customer_name || "") + " " + (x.customer_phone || "") + " " + kindLabel(x) + " " + (d.address || "") + " " + (d.user_details || "")).toLowerCase().includes(q);
+    });
+  };
+
+  function renderKpis() {
+    const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const active = rows.filter(x => !isCancelled(x));
+    const upcoming = active.filter(x => { const d = new Date(when(x)); return !isNaN(d) && d >= todayStart; });
+    const cancelled = rows.filter(isCancelled);
+    document.getElementById("kpis").innerHTML =
+      `<div class="kpi-mini"><div class="k-label">Total Bookings</div><div class="k-val">${rows.length}</div></div>` +
+      `<div class="kpi-mini"><div class="k-label">Active (Demo Confirmed)</div><div class="k-val" style="color:#0d8f6c">${active.length}</div></div>` +
+      `<div class="kpi-mini"><div class="k-label">Upcoming</div><div class="k-val" style="color:var(--violet)">${upcoming.length}</div></div>` +
+      `<div class="kpi-mini"><div class="k-label">Cancelled</div><div class="k-val" style="color:var(--muted)">${cancelled.length}</div></div>`;
+  }
+
+  function card(x) {
+    const d = det(x), cancelled = isCancelled(x), dom = domainOf(x);
+    const isCal = x.source === "calendar";
+    const lines = [
+      x.customer_name ? ["Customer", x.customer_name + (x.customer_phone ? " · " + x.customer_phone : "")] : (x.customer_phone ? ["Phone", x.customer_phone] : null),
+      d.address ? ["Where", d.address] : null,
+      d.phone ? ["Provider", d.phone] : null,
+      d.specialty ? ["Specialty", d.specialty] : null,
+      d.user_details ? ["Notes", d.user_details] : null,
+    ].filter(Boolean);
+    const g = R.gcalUrl({ title: "[Riley] " + title(x), start: when(x), end: endWhen(x), location: d.address, details: d.call_summary || "" });
+    return `<article class="card item-card">
+      <div class="item-top" style="cursor:pointer" data-details="${R.esc(x.id)}">
+        <div>
+          <h3 class="item-title">${R.esc(title(x))}</h3>
+          <div class="muted">${R.esc(formatRange(x))}</div>
+        </div>
+        <span class="chip ${cancelled ? "bad" : "good"}">${cancelled ? "Cancelled" : "Demo Confirmed"}</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <span class="chip dom-${dom}">${R.esc(kindLabel(x))}</span>
+        ${d.call_summary ? '<span class="chip">Summary saved</span>' : ""}
+      </div>
+      ${lines.map(([k, v]) => `<div class="kv"><span>${k}</span><b>${R.esc(v)}</b></div>`).join("")}
+      <div class="item-actions" style="flex-wrap:wrap">
+        <button class="mini primary" data-details="${R.esc(x.id)}">Details &amp; transcript</button>
+        ${g && !cancelled ? `<a class="mini" href="${R.esc(g)}" target="_blank" rel="noopener">+ Google Cal</a>` : ""}
+        <a class="mini" href="/api/bookings/${encodeURIComponent(x.id)}/ics" download>.ics</a>
+        ${isCal && !cancelled ? `<button class="mini" data-resched="${R.esc(x.id)}">Reschedule</button><button class="mini" style="background:#ffeaec;color:#b3262d" data-cancel="${R.esc(x.id)}">Cancel</button>` : ""}
+        ${isCal && cancelled ? `<button class="mini" data-restore="${R.esc(x.id)}">Restore</button>` : ""}
+      </div>
+    </article>`;
+  }
+  const cards = list => list.length ? '<div class="grid grid-3">' + list.map(card).join("") + "</div>" : "";
+
+  function renderCal() {
+    const box = document.getElementById("calbox");
+    if (view !== "calendar") { box.innerHTML = ""; return; }
+    const by = {};
+    filtered().forEach(x => {
+      dayKeysFor(x).forEach(k => { (by[k] = by[k] || []).push(x); });
+    });
+    const first = new Date(cur.getFullYear(), cur.getMonth(), 1), start = new Date(first);
+    start.setDate(1 - first.getDay());
+    let cells = "";
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(start); d.setDate(start.getDate() + i);
+      const k = dayKey(d), evs = by[k] || [];
+      cells += `<button class="cal-day ${d.getMonth() !== cur.getMonth() ? "out" : ""} ${k === dayKey(today) ? "today" : ""} ${k === selDay ? "sel" : ""}" data-day="${k}">
+        <span class="n">${d.getDate()}</span>
+        ${evs.slice(0, 2).map(e => `<span class="cal-ev dom-${domainOf(e)} ${isCancelled(e) ? "x" : ""}">${R.esc(title(e))}</span>`).join("")}
+        ${evs.length > 2 ? `<span class="cal-more">+${evs.length - 2} more</span>` : ""}
+      </button>`;
+    }
+    box.innerHTML = `<div class="card" style="margin-bottom:22px">
+      <div class="cal-head">
+        <h2>${cur.toLocaleString([], { month: "long", year: "numeric" })}</h2>
+        <div class="cal-nav">
+          <button class="icon-btn" id="prev" aria-label="Previous month">‹</button>
+          <button class="btn btn-soft btn-sm" id="todayBtn">Today</button>
+          <button class="icon-btn" id="next" aria-label="Next month">›</button>
+        </div>
+      </div>
+      <div class="cal-grid">${["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(x => `<div class="cal-dow">${x}</div>`).join("")}${cells}</div>
+      <div class="cal-legend">
+        <span><i style="background:#1fc99b"></i>Healthcare</span>
+        <span><i style="background:#b04cf0"></i>Hotel</span>
+        <span><i style="background:#4f46e5"></i>Legal</span>
+        <span><i style="background:#2563eb"></i>Service</span>
+        <span><i style="background:#d9d4ea"></i>Cancelled</span>
+      </div>
+    </div>`;
+  }
+
+  function render() {
+    renderKpis();
+    const box = document.getElementById("list"), list = filtered();
+    renderCal();
+    if (!rows.length) {
+      box.innerHTML = '<div class="card empty"><strong>No bookings saved yet</strong>Start a conversation on <a href="/">Talk to Riley</a> to find a dentist, doctor, lawyer, or hotel and confirm a booking — it will appear here and on the calendar immediately.</div>';
+      return;
+    }
+    if (view === "calendar") {
+      if (!selDay) {
+        box.innerHTML = '<h3 style="margin:0 0 14px">Recent bookings</h3>' + (list.length ? cards(list) : '<div class="card empty"><strong>Nothing matches</strong>Try a different filter or search.</div>');
+        return;
+      }
+      const day = list.filter(x => dayKeysFor(x).includes(selDay));
+      const dayLabel = new Date(selDay + "T12:00").toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+      box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin:0 0 14px;flex-wrap:wrap;gap:10px">
+          <h3 style="margin:0">${R.esc(dayLabel)}</h3>
+          <button class="btn btn-soft btn-sm" id="showAllList">Show all ${list.length} bookings</button>
+        </div>` + (day.length ? cards(day) : '<div class="card empty" style="padding:30px">Nothing booked on this day. Click any highlighted date above or switch to List view.</div>');
+      return;
+    }
+    box.innerHTML = list.length ? cards(list) : '<div class="card empty"><strong>Nothing matches</strong>Try a different filter or search.</div>';
+  }
+
+  async function openDetails(id) {
+    const cached = rows.find(r => String(r.id) === String(id));
+    const body = R.openDrawer(cached ? title(cached) : "Booking details", '<div class="loading">Loading booking record…</div>');
+    try {
+      const rec = await R.api("/bookings/" + encodeURIComponent(id) + "/record");
+      const x = rec.booking || cached || {};
+      const d = det(x), cancelled = isCancelled(x), isCal = x.source === "calendar";
+      const summaryText = rec.booking_summary || d.call_summary || rec.call_summary || "";
+      const gcal = (rec.calendar && rec.calendar.google_calendar_url) || R.gcalUrl({ title: "[Riley] " + title(x), start: when(x), end: endWhen(x), location: d.address, details: summaryText });
+      const turns = (rec.transcript || []).filter(m => m.content && m.role !== "tool").map(m => {
+        const role = m.role === "assistant" ? "assistant" : "user";
+        return `<div class="bubble-row ${role}"><div class="bubble">${R.esc(m.content)}</div></div>`;
+      }).join("") || '<p class="muted">No conversation transcript recorded for this booking.</p>';
+
+      body.innerHTML = `
+        <div class="detail-grid">
+          <div class="detail-box"><small>Status</small><b>${cancelled ? "Cancelled" : "Demo Confirmed (Simulated)"}</b></div>
+          <div class="detail-box"><small>Type</small><b>${R.esc(kindLabel(x))}</b></div>
+          <div class="detail-box"><small>Schedule</small><b>${R.esc(formatRange(x))}</b></div>
+          <div class="detail-box"><small>Customer</small><b>${R.esc(x.customer_name || "Unnamed")}${x.customer_phone ? "<br>" + R.esc(x.customer_phone) : ""}</b></div>
+          <div class="detail-box"><small>Booking ID</small><b style="font-size:12.5px">${R.esc(x.id)}</b></div>
+          <div class="detail-box"><small>Data source</small><b>${R.esc(d.data_source || "Riley simulated calendar")}</b></div>
+        </div>
+        ${d.address ? `<div class="kv" style="margin-bottom:8px"><span>Location</span><b>${R.esc(d.address)}</b></div>` : ""}
+        ${d.phone ? `<div class="kv" style="margin-bottom:8px"><span>Provider phone</span><b>${R.esc(d.phone)}</b></div>` : ""}
+        ${d.website && R.safeUrl(d.website) ? `<div class="kv" style="margin-bottom:8px"><span>Website</span><a href="${R.esc(R.safeUrl(d.website))}" target="_blank" rel="noopener"><b>${R.esc(d.website)}</b></a></div>` : ""}
+        ${d.user_details ? `<div class="kv" style="margin-bottom:14px"><span>Notes</span><b>${R.esc(d.user_details)}</b></div>` : ""}
+        <div class="item-actions" style="flex-wrap:wrap;margin:14px 0 20px">
+          ${gcal && !cancelled ? `<a class="btn btn-primary btn-sm" href="${R.esc(gcal)}" target="_blank" rel="noopener">+ Google Calendar</a>` : ""}
+          <a class="btn btn-soft btn-sm" href="/api/bookings/${encodeURIComponent(x.id)}/ics" download>⬇ Download .ics</a>
+          ${isCal && !cancelled ? `<button class="btn btn-soft btn-sm" id="d-resched">Reschedule</button><button class="btn btn-danger btn-sm" id="d-cancel">Cancel booking</button>` : ""}
+          ${isCal && cancelled ? `<button class="btn btn-primary btn-sm" id="d-restore">Restore booking</button>` : ""}
+        </div>
+        ${summaryText ? `<h4 style="margin:0 0 8px">Booking &amp; Call Summary</h4><div class="summary-box">${R.esc(R.prettySummary(summaryText))}</div>` : ""}
+        <h4 style="margin:18px 0 8px">Conversation Transcript</h4>
+        <div>${turns}</div>`;
+
+      const rBtn = body.querySelector("#d-resched");
+      if (rBtn) rBtn.onclick = () => openResched(x.id);
+      const cBtn = body.querySelector("#d-cancel");
+      if (cBtn) cBtn.onclick = () => cancelBooking(x.id, true);
+      const sBtn = body.querySelector("#d-restore");
+      if (sBtn) sBtn.onclick = () => restoreBooking(x.id, true);
+    } catch (e) {
+      body.innerHTML = `<div class="empty err"><strong>Could not load booking details</strong>${R.esc(e.message)}</div>`;
+    }
+  }
+
+  function openResched(id) {
+    const x = rows.find(r => String(r.id) === String(id)); if (!x) return;
+    const d = new Date(when(x)), isHotel = domainOf(x) === "hotel";
+    const endD = endWhen(x) ? new Date(endWhen(x)) : new Date(d.getTime() + 86400000);
+    const body = R.openDrawer("Reschedule · " + title(x), `
+      <div class="field"><label for="rd">${isHotel ? "Check-in date" : "New date"}</label><input class="input" id="rd" type="date" value="${dayKey(d)}" min="${dayKey(today)}"></div>
+      ${isHotel ? `<div class="field"><label for="re">Check-out date</label><input class="input" id="re" type="date" value="${isNaN(endD) ? "" : dayKey(endD)}" min="${dayKey(today)}"></div>`
+                : `<div class="field"><label for="rt">New time</label><input class="input" id="rt" type="time" value="${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}"></div>`}
+      <p class="muted" style="font-size:14px">This updates Riley's simulated calendar database. The external provider is not contacted.</p>
+      <button class="btn btn-primary" id="rsave">Save new schedule</button>`);
+    body.querySelector("#rsave").onclick = async () => {
+      const payload = {
+        date: body.querySelector("#rd").value,
+        time: body.querySelector("#rt") ? body.querySelector("#rt").value : "",
+        end_date: body.querySelector("#re") ? body.querySelector("#re").value : "",
+      };
+      if (!payload.date) return R.toast("Please choose a date", "bad");
+      if (isHotel && !payload.end_date) return R.toast("Please choose a check-out date", "bad");
+      try {
+        await R.api("/bookings/" + encodeURIComponent(id), { method: "PUT", body: JSON.stringify(payload) });
+        R.closeDrawer(); R.toast("Booking rescheduled", "good"); R.notifyBookingsChanged(id); load();
+      } catch (e) { R.toast(e.message, "bad"); }
+    };
+  }
+
+  async function cancelBooking(id, closeAfter) {
+    if (!confirm("Cancel this simulated booking?")) return;
+    try {
+      await R.api("/bookings/" + encodeURIComponent(id) + "/cancel", { method: "POST" });
+      if (closeAfter) R.closeDrawer();
+      R.toast("Booking cancelled", "good"); R.notifyBookingsChanged(id); load();
+    } catch (err) { R.toast(err.message, "bad"); }
+  }
+
+  async function restoreBooking(id, closeAfter) {
+    try {
+      await R.api("/bookings/" + encodeURIComponent(id) + "/status", { method: "PATCH", body: JSON.stringify({ status: "demo_confirmed" }) });
+      if (closeAfter) R.closeDrawer();
+      R.toast("Booking restored to Demo Confirmed", "good"); R.notifyBookingsChanged(id); load();
+    } catch (err) { R.toast(err.message, "bad"); }
+  }
+
+  async function load() {
+    if (!rows.length) document.getElementById("list").innerHTML = '<div class="loading">Loading bookings…</div>';
+    try {
+      rows = await R.api("/bookings?limit=250");
+      if (!Array.isArray(rows)) rows = [];
+      if (urlBookingId && !autoOpenedId) {
+        const target = rows.find(r => String(r.id) === String(urlBookingId));
+        if (target) {
+          const td = new Date(when(target));
+          if (!isNaN(td)) { cur = new Date(td.getFullYear(), td.getMonth(), 1); selDay = dayKey(td); }
+          autoOpenedId = true;
+          render();
+          openDetails(target.id);
+          return;
+        }
+      }
+      if (!selDay && rows.length) {
+        const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+        const next = rows.filter(x => !isCancelled(x) && new Date(when(x)) >= todayStart)
+          .sort((a, b) => new Date(when(a)) - new Date(when(b)))[0] || rows[0];
+        if (next) {
+          const d = new Date(when(next));
+          if (!isNaN(d)) { cur = new Date(d.getFullYear(), d.getMonth(), 1); selDay = dayKey(d); }
+        }
+      }
+      render();
+    } catch (e) {
+      document.getElementById("list").innerHTML = `<div class="card empty err"><strong>Could not load bookings</strong>${R.esc(e.message)}<br><br>Open the <a href="/brain">Brain</a> page — the Database check shows what needs attention.</div>`;
+    }
+  }
+
+  document.getElementById("subscribe").href = "webcal://" + location.host + "/api/calendar.ics";
+  document.getElementById("refresh").onclick = load;
+  document.getElementById("search").oninput = render;
+  document.getElementById("filters").onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    filter = b.dataset.f;
+    document.querySelectorAll("#filters button").forEach(x => x.classList.toggle("active", x === b));
+    render();
+  };
+  document.getElementById("domains").onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    domainFilter = b.dataset.d;
+    document.querySelectorAll("#domains button").forEach(x => x.classList.toggle("active", x === b));
+    render();
+  };
+  document.getElementById("views").onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    view = b.dataset.v;
+    document.querySelectorAll("#views button").forEach(x => x.classList.toggle("active", x === b));
+    render();
+  };
+  document.getElementById("calbox").onclick = e => {
+    if (e.target.closest("#prev")) { cur = new Date(cur.getFullYear(), cur.getMonth() - 1, 1); return renderCal(); }
+    if (e.target.closest("#next")) { cur = new Date(cur.getFullYear(), cur.getMonth() + 1, 1); return renderCal(); }
+    if (e.target.closest("#todayBtn")) { cur = new Date(today.getFullYear(), today.getMonth(), 1); selDay = dayKey(today); return render(); }
+    const c = e.target.closest("[data-day]"); if (c) { selDay = c.dataset.day; render(); }
+  };
+  document.getElementById("list").onclick = async e => {
+    if (e.target.closest("#showAllList")) {
+      view = "list";
+      document.querySelectorAll("#views button").forEach(x => x.classList.toggle("active", x.dataset.v === "list"));
+      return render();
+    }
+    const detBtn = e.target.closest("[data-details]"); if (detBtn) return openDetails(detBtn.dataset.details);
+    const r = e.target.closest("[data-resched]"); if (r) return openResched(r.dataset.resched);
+    const res = e.target.closest("[data-restore]"); if (res) return restoreBooking(res.dataset.restore, false);
+    const b = e.target.closest("[data-cancel]"); if (b) return cancelBooking(b.dataset.cancel, false);
+  };
+
+  R.onBookingsChanged(load);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+  load();
+})();
+</script>
+</body></html>

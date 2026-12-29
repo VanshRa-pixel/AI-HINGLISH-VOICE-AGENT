@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Talk to Riley</title>
+<link rel="icon" href="/stitch_pages/riley-mark.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/riley.css">
+</head>
+<body>
+<div id="riley-header"></div>
+
+<main class="voice-wrap">
+  <!-- LEFT: avatar stage -->
+  <section class="stage" id="stage" data-state="idle">
+    <div class="stage-top">
+      <div class="state-pill"><i></i><span id="stateLabel">Ready</span></div>
+      <div class="stage-tools">
+        <button class="icon-btn" id="soundBtn" title="Voice replies: on" aria-label="Toggle voice replies">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+        </button>
+        <button class="icon-btn" id="stopBtn" title="Interrupt Riley" aria-label="Interrupt Riley" style="display:none">
+          <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+        </button>
+        <button class="icon-btn" id="newBtn" title="Start a new conversation" aria-label="New conversation">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15.5-6.3L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.3L3 16"/><path d="M3 21v-5h5"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="avatar-box" id="avatar" role="button" tabindex="0" aria-label="Riley avatar – click to talk or interrupt">
+      <svg viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="glowG" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#b79cff" stop-opacity=".55"/><stop offset="1" stop-color="#ff9fcb" stop-opacity="0"/></radialGradient>
+          <linearGradient id="headG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7048f5"/><stop offset=".55" stop-color="#b04cf0"/><stop offset="1" stop-color="#ff5ca8"/></linearGradient>
+          <linearGradient id="visorG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b1b78"/><stop offset="1" stop-color="#1b1052"/></linearGradient>
+        </defs>
+        <circle class="glow" cx="200" cy="200" r="195" fill="url(#glowG)"/>
+        <circle class="ring r1" cx="200" cy="200" r="150"/><circle class="ring r2" cx="200" cy="200" r="150"/><circle class="ring r3" cx="200" cy="200" r="150"/>
+        <g class="orbit"><circle cx="200" cy="22" r="9" fill="#1fc99b"/><circle cx="352" cy="288" r="7" fill="#ffb347"/><circle cx="48" cy="288" r="8" fill="#ff5ca8"/></g>
+        <!-- antenna -->
+        <line x1="200" y1="66" x2="200" y2="42" stroke="#9b6bff" stroke-width="6" stroke-linecap="round"/><circle cx="200" cy="34" r="10" fill="#1fc99b"/>
+        <!-- head -->
+        <circle cx="200" cy="205" r="142" fill="url(#headG)"/>
+        <ellipse cx="148" cy="118" rx="52" ry="22" fill="#fff" opacity=".28" transform="rotate(-28 148 118)"/>
+        <!-- visor face -->
+        <rect x="95" y="145" width="210" height="140" rx="68" fill="url(#visorG)"/>
+        <ellipse class="cheek" cx="128" cy="244" rx="15" ry="8" fill="#ff7bb8"/><ellipse class="cheek" cx="272" cy="244" rx="15" ry="8" fill="#ff7bb8"/>
+        <line class="brow b1" x1="140" y1="166" x2="170" y2="166" stroke="#c9b8ff" stroke-width="5" stroke-linecap="round" style="transform-origin:155px 166px"/>
+        <line class="brow b2" x1="230" y1="166" x2="260" y2="166" stroke="#c9b8ff" stroke-width="5" stroke-linecap="round" style="transform-origin:245px 166px"/>
+        <g id="eyes">
+          <ellipse class="eye e1" cx="155" cy="200" rx="15" ry="22" fill="#d9fff3"/>
+          <ellipse class="eye e2" cx="245" cy="200" rx="15" ry="22" fill="#d9fff3"/>
+          <circle cx="160" cy="193" r="5" fill="#fff"/><circle cx="250" cy="193" r="5" fill="#fff"/>
+        </g>
+        <path id="smile" d="M176 246 Q200 266 224 246" fill="none" stroke="#ff9fcb" stroke-width="7" stroke-linecap="round"/>
+        <ellipse id="mouth" cx="200" cy="250" rx="14" ry="3" fill="#ff7bb8" opacity="0"/>
+      </svg>
+    </div>
+
+    <div class="subtitle" id="subtitle">Tap the microphone and start talking, or type in the chat.</div>
+
+    <div class="stage-bottom">
+      <div class="mic-row">
+        <button class="mic" id="micBtn" aria-label="Start hands-free voice">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>
+        </button>
+      </div>
+      <div class="eq" id="eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+      <div class="mic-hint" id="micHint">Tap to talk</div>
+    </div>
+  </section>
+
+  <!-- RIGHT: chatbot -->
+  <section class="chat" aria-label="Chat with Riley">
+    <div class="chat-head">
+      <div class="who"><div class="av">R</div><div><b>Riley</b><small><i></i> Assistant</small></div></div>
+      <button type="button" class="hud-toggle active" id="hudBtn" title="Toggle live research telemetry HUD" aria-pressed="true"><i></i> Telemetry</button>
+    </div>
+    <div class="hud-bar" id="telemetryHud" aria-label="Live Research Telemetry">
+      <span class="hud-pill" id="hudLatencyPill">Turn <b id="hudLatency">—</b></span>
+      <span class="hud-pill good" id="hudCfiPill">CFI <b id="hudCfi">0.00</b></span>
+      <span class="hud-pill">Prosody <b id="hudProsody">conversational · 1.00×</b></span>
+      <span class="hud-pill">Lang <b id="hudLang">english</b></span>
+      <span class="hud-pill" id="hudFastPill" style="display:none">Fast-Track <b id="hudFastTrack">0 saved</b></span>
+      <span class="hud-pill" id="hudTtfaPill" style="display:none">TTFA <b id="hudTtfa">—</b></span>
+    </div>
+    <div class="msgs" id="msgs" aria-live="polite"></div>
+    <div class="typing" id="typing"><span class="d"></span><span class="d"></span><span class="d"></span><span style="margin-left:6px">Riley is thinking…</span></div>
+    <div class="chips" id="chips">
+      <button type="button">Find a dentist near me</button>
+      <button type="button">Find a hotel</button>
+      <button type="button">Find a doctor near me</button>
+      <button type="button">110059 mein 2 logon ke liye 4 star hotel</button>
+      <button type="button">Check my bookings</button>
+    </div>
+    <form class="composer" id="composer" autocomplete="off">
+      <input id="chatInput" type="text" placeholder="Type in English or Hinglish…" aria-label="Message">
+      <button class="send" id="sendBtn" type="submit" aria-label="Send">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg>
+      </button>
+    </form>
+  </section>
+</main>
+<script src="/assets/riley.js"></script>
+<script src="/assets/voice.js"></script>
+</body>
+</html>

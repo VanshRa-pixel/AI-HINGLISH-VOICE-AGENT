@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Riley Brain · Riley</title>
+<link rel="icon" href="/stitch_pages/riley-mark.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/riley.css">
+</head>
+<body>
+<div id="riley-header"></div>
+<main class="r-main">
+  <div class="page-head">
+    <div><div class="eyebrow">Riley workspace</div><h1 class="page-title">Brain</h1>
+    <p class="sub">What Riley knows, and the health of her voice and AI engines.</p></div>
+    <button class="btn btn-soft" id="refresh">↻ Refresh</button>
+  </div>
+  <div class="grid grid-2" style="grid-template-columns:repeat(auto-fit,minmax(360px,1fr));align-items:start">
+    <div class="card">
+      <h3 style="margin:0 0 16px">Knowledge base</h3>
+      <div class="grid" id="tiles" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><div class="loading">Loading…</div></div>
+      <div id="editorBox" style="margin-top:22px;display:none">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><b id="editorTitle"></b><span class="muted" id="editorMsg"></span></div>
+        <textarea class="editor" id="editor" spellcheck="false"></textarea>
+        <div class="item-actions" style="margin-top:14px"><button class="btn btn-primary" id="save">Save changes</button><button class="btn btn-soft" id="revert">Undo edits</button></div>
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:20px">
+      <div class="card"><h3 style="margin:0 0 6px">System status</h3><div id="sys"><div class="loading">Checking…</div></div></div>
+      <div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">Database check</h3><span class="chip" id="diagChip">…</span></div>
+        <p class="muted" style="margin:6px 0 10px;font-size:14px">Finds missing tables or columns that stop bookings and chat from saving.</p><div id="diag" class="diag"><div class="loading">Checking…</div></div></div>
+    </div>
+  </div>
+</main>
+<script src="/assets/riley.js"></script>
+<script>
+(() => {
+  const R = Riley; let kb = {}, current = null;
+  const NAMES = { company_info: ["Company info", "Name, hours, contact"], services: ["Services", "What Riley can offer"], staff: ["Staff", "People and schedules"], policies_faq: ["Policies & FAQ", "Rules and answers"] };
+  const pretty = o => JSON.stringify(o, null, 2);
+
+  function tiles() {
+    document.getElementById("tiles").innerHTML = Object.keys(NAMES).map(k =>
+      `<button class="tile ${k === current ? "active" : ""}" data-k="${k}"><div class="ic">${NAMES[k][0][0]}</div><div><b>${NAMES[k][0]}</b><small>${NAMES[k][1]}</small></div></button>`).join("");
+  }
+  function openKey(k) {
+    current = k; tiles();
+    document.getElementById("editorBox").style.display = "block";
+    document.getElementById("editorTitle").textContent = NAMES[k][0];
+    document.getElementById("editor").value = pretty(kb[k] || {});
+    document.getElementById("editorMsg").textContent = "";
+  }
+  async function loadKB() {
+    try { kb = await R.api("/knowledge"); tiles(); if (current) openKey(current); }
+    catch (e) { document.getElementById("tiles").innerHTML = `<div class="empty err" style="grid-column:1/-1"><strong>Could not load knowledge</strong>${R.esc(e.message)}</div>`; }
+  }
+  async function loadSys() {
+    const box = document.getElementById("sys");
+    try {
+      const s = await R.api("/system");
+      const row = (label, ok, text) => `<div class="srow"><span class="dot ${ok === true ? "good" : ok === false ? "bad" : ""}"></span><b>${label}</b><span class="v">${R.esc(text)}</span></div>`;
+      const sp = s.speech || {}, piperOk = sp.tts_engine === "piper" ? sp.piper_model_exists : true;
+      box.innerHTML =
+        row("AI model (Ollama)", !!(s.ollama && s.ollama.available), s.ollama && s.ollama.available ? (s.llm?.model || "running") : "not running – run: ollama serve") +
+        row("Database", !!(s.database && s.database.exists), s.database?.mode || "") +
+        row("Speech to text", true, "Whisper " + (sp.stt_model || "")) +
+        row("Voice (text to speech)", piperOk, piperOk ? (sp.tts_engine || "") : "Piper model missing – browser voice is used") +
+        row("Business discovery", true, "OpenStreetMap") +
+        row("Calendar", true, s.integrations?.calendar_mode || "Simulated");
+    } catch (e) { box.innerHTML = `<div class="empty err"><strong>Status unavailable</strong>${R.esc(e.message)}</div>`; }
+  }
+
+  async function loadDiag() {
+    const box = document.getElementById("diag"), chip = document.getElementById("diagChip");
+    try {
+      const d = await R.api("/diagnostics");
+      chip.textContent = d.ok ? "All good" : "Needs attention"; chip.className = "chip " + (d.ok ? "good" : "bad");
+      box.innerHTML = d.checks.map((c, i) => `<div class="srow"><span class="dot ${c.ok ? "good" : "bad"}"></span><b>${R.esc(c.name)}</b><span class="v">${R.esc(c.detail || "")}</span></div>` +
+        (c.fix ? `<div class="fixbox" id="fix${i}">${R.esc(c.fix)}</div><button class="mini" data-copy="fix${i}" style="margin-bottom:12px">Copy SQL fix</button>` : "")).join("") +
+        (d.ok ? "" : '<p class="muted" style="font-size:13px">Paste the SQL into <b>Supabase → SQL Editor → Run</b>, then restart Riley.</p>');
+    } catch (e) { chip.textContent = "Error"; chip.className = "chip bad"; box.innerHTML = `<div class="empty err" style="padding:20px"><strong>Check failed</strong>${R.esc(e.message)}</div>`; }
+  }
+  document.getElementById("diag").onclick = e => {
+    const b = e.target.closest("[data-copy]"); if (!b) return;
+    const t = document.getElementById(b.dataset.copy).textContent;
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => R.toast("SQL copied", "good")).catch(() => R.toast("Select the text and copy it manually", "bad"));
+  };
+  document.getElementById("tiles").onclick = e => { const t = e.target.closest("[data-k]"); if (t) openKey(t.dataset.k); };
+  document.getElementById("revert").onclick = () => current && openKey(current);
+  document.getElementById("save").onclick = async () => {
+    const msg = document.getElementById("editorMsg"); let parsed;
+    try { parsed = JSON.parse(document.getElementById("editor").value); } catch (e) { msg.textContent = "Invalid JSON: " + e.message; msg.style.color = "#b3262d"; return; }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) { msg.textContent = "Top level must be a JSON object { … }"; msg.style.color = "#b3262d"; return; }
+    try { await R.api("/knowledge/" + current, { method: "PUT", body: JSON.stringify({ content: parsed }) }); kb[current] = parsed; msg.textContent = ""; R.toast("Saved", "good"); }
+    catch (e) { R.toast(e.message, "bad"); }
+  };
+  document.getElementById("refresh").onclick = () => { loadKB(); loadSys(); loadDiag(); };
+  loadKB(); loadSys(); loadDiag();
+})();
+</script>
+</body></html>
